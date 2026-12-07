@@ -1,6 +1,6 @@
 name: Bump downstream capsules
-# Opens a PR in each downstream capsule repo pinning analysis-pipeline-utils
-# to a released version. Called by tag_and_publish.yml after PyPI publish;
+# Pushes a commit to the dev branch of each downstream capsule repo pinning
+# analysis-pipeline-utils to a released version. Called by tag_and_publish.yml after PyPI publish;
 # can also be run manually with an existing PyPI version.
 on:
   workflow_call:
@@ -117,21 +117,26 @@ jobs:
               with open(path, "w", encoding="utf-8", newline="") as f:
                   f.write(new_text)
               print(f"{path}: updated {n} pin(s)")
-      - name: Open pull request
-        uses: peter-evans/create-pull-request@v7
-        with:
-          path: downstream
-          token: ${{ secrets.repo-token || secrets.SERVICE_TOKEN }}
-          base: dev
-          branch: bump-${{ env.PACKAGE }}-${{ env.VERSION }}
-          commit-message: "build: bump ${{ env.PACKAGE }} to ${{ env.VERSION }}"
-          title: "build: bump ${{ env.PACKAGE }} to ${{ env.VERSION }}"
-          body: |
-            Automated bump of `${{ env.PACKAGE }}` to [`${{ env.VERSION }}`](https://github.com/${{ github.repository }}/tree/v${{ env.VERSION }}).
-
-            Updates the pin in `environment/Dockerfile` and `.codeocean/environment.json`, and restamps the Dockerfile hash.
-
-            **After merging:** sync this repo into its Code Ocean capsule and confirm the environment rebuilds with the new version.
-
-            Opened by [${{ github.workflow }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}).
-          delete-branch: true
+      - name: Commit and push to dev
+        working-directory: downstream
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if git diff --quiet; then
+            echo "Already pinned to ${PACKAGE}==${VERSION}; nothing to push"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add environment/Dockerfile .codeocean/environment.json
+          git commit -m "build: bump ${PACKAGE} to ${VERSION}" -m "Automated by ${RUN_URL}"
+          # Retry if dev moved between checkout and push
+          for i in 1 2 3; do
+            if git push origin HEAD:dev; then
+              exit 0
+            fi
+            echo "Push rejected (attempt $i/3), rebasing onto latest dev"
+            git pull --rebase origin dev
+          done
+          echo "Failed to push to dev" >&2
+          exit 1

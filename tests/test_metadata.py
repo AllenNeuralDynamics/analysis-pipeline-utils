@@ -3,7 +3,7 @@
 import os
 from datetime import datetime
 from types import SimpleNamespace as MockModel
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 import pytest
 from aind_data_schema_models.modalities import Modality
@@ -25,6 +25,7 @@ from analysis_pipeline_utils.metadata import (
     get_docdb_records,
     get_metadata_for_records,
     get_modality_from_records,
+    write_results_and_metadata,
 )
 
 
@@ -445,3 +446,28 @@ def test_get_modality_from_records_no_modality():
     """Records without a modality raise an error."""
     with pytest.raises(ValueError, match="No modality found"):
         get_modality_from_records([make_record("asset_1", [])])
+
+
+@patch("analysis_pipeline_utils.metadata.write_to_docdb")
+@patch("analysis_pipeline_utils.metadata.copy_results_to_s3")
+@patch("analysis_pipeline_utils.metadata.create_results_metadata")
+def test_write_results_and_metadata_quality_control(
+    mock_create, mock_copy, mock_write_docdb
+):
+    """Quality control is passed to the metadata record written to docdb."""
+    metadata = Mock()
+    metadata.model_dump_json.return_value = "{}"
+    mock_create.return_value = (metadata, "analysis_id")
+    processing = Mock()
+    quality_control = Mock()
+
+    with patch("builtins.open", mock_open()):
+        write_results_and_metadata(
+            processing, s3_bucket="test-bucket", quality_control=quality_control
+        )
+
+    mock_create.assert_called_once_with(
+        processing, "test-bucket", quality_control=quality_control
+    )
+    mock_copy.assert_called_once_with(metadata)
+    mock_write_docdb.assert_called_once_with(metadata, "analysis_id")

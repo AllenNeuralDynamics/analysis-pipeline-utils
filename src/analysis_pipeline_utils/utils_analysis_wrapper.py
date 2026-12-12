@@ -22,6 +22,10 @@ from analysis_pipeline_utils.analysis_dispatch_model import AnalysisDispatchMode
 from analysis_pipeline_utils.metadata import (
     write_results_and_metadata,
     docdb_record_exists,
+    get_metadata_for_records,
+)
+from analysis_pipeline_utils.quality_control import (
+    output_parameters_to_quality_control,
 )
 
 logging.basicConfig(
@@ -81,6 +85,7 @@ def run_analysis_jobs(
     analysis_input_model: Type[GenericModel],
     analysis_output_model: Type[GenericModel],
     run_function: Callable[[GenericModel, GenericModel], dict[str, Any]],
+    write_quality_control: bool = False,
 ) -> None:
     """
     Prepare and execute analysis jobs
@@ -90,6 +95,10 @@ def run_analysis_jobs(
     analysis_input_model : GenericModel
         The analysis input model class used to validate
          parameters for each job.
+    write_quality_control : bool, optional
+        Whether to build a quality control record from each job's output
+        parameters and write it to the analysis metadata record,
+        by default False
 
     Returns
     -------
@@ -144,4 +153,13 @@ def run_analysis_jobs(
         output_params = run_function(analysis_dispatch_inputs, analysis_params)
         process.end_date_time = datetime.now()
         process.output_parameters = analysis_output_model(**output_params)
-        write_results_and_metadata(processing, dry_run=dry_run)
+
+        quality_control = None
+        if write_quality_control:
+            input_records = get_metadata_for_records(analysis_dispatch_inputs)
+            quality_control = output_parameters_to_quality_control(
+                process.output_parameters, input_records
+            )
+        write_results_and_metadata(
+            processing, dry_run=dry_run, quality_control=quality_control
+        )

@@ -3,6 +3,7 @@
 from types import SimpleNamespace as MockModel
 from unittest.mock import MagicMock, patch
 
+import pytest
 from aind_data_schema.base import GenericModel
 from pydantic import Field
 from pydantic_settings import BaseSettings
@@ -48,8 +49,10 @@ def test_make_cli_model_class_defaults() -> None:
     assert cli_model.input_directory.as_posix() == "/data"
 
 
-def test_run_analysis_jobs_executes_new_job(tmp_path):
-    """run_analysis_jobs executes pipeline for unprocessed jobs."""
+@pytest.mark.parametrize("write_quality_control", [False, True])
+def test_run_analysis_jobs_executes_new_job(tmp_path, write_quality_control):
+    """run_analysis_jobs executes pipeline for unprocessed jobs,
+    writing quality control only when asked to."""
 
     job_dir = tmp_path / "job_dict"
     job_dir.mkdir()
@@ -110,8 +113,20 @@ def test_run_analysis_jobs_executes_new_job(tmp_path):
         patch(
             "analysis_pipeline_utils.utils_analysis_wrapper.write_results_and_metadata"
         ) as mock_write,
+        patch(
+            "analysis_pipeline_utils.utils_analysis_wrapper.get_metadata_for_records",
+            return_value=[{"name": "asset1"}],
+        ) as mock_records,
+        patch(
+            "analysis_pipeline_utils.utils_analysis_wrapper.output_parameters_to_quality_control"  # noqa: E501
+        ) as mock_qc,
     ):
-        run_analysis_jobs(ExampleInput, ExampleOutput, mock_run)
+        run_analysis_jobs(
+            ExampleInput,
+            ExampleOutput,
+            mock_run,
+            write_quality_control=write_quality_control,
+        )
 
     mock_cli.assert_called_once_with(ExampleInput)
     mock_get_process.assert_called_once()
@@ -125,7 +140,19 @@ def test_run_analysis_jobs_executes_new_job(tmp_path):
     assert asserted_params.value_threshold == 5.0
 
     mock_exists.assert_called_once()
-    mock_write.assert_called_once_with(processing, dry_run=False)
+    if write_quality_control:
+        mock_records.assert_called_once_with(asserted_dispatch)
+        mock_qc.assert_called_once_with(
+            process.output_parameters, [{"name": "asset1"}]
+        )
+        expected_qc = mock_qc.return_value
+    else:
+        mock_records.assert_not_called()
+        mock_qc.assert_not_called()
+        expected_qc = None
+    mock_write.assert_called_once_with(
+        processing, dry_run=False, quality_control=expected_qc
+    )
     assert isinstance(process.output_parameters, ExampleOutput)
     assert process.output_parameters.status == "ok"
 

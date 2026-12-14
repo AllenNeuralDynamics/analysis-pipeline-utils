@@ -10,6 +10,7 @@ from typing import Any, Callable, ClassVar, Optional, Type, TypeVar
 from datetime import datetime
 
 from aind_data_schema.base import GenericModel
+from aind_data_schema.core.quality_control import QualityControl
 from analysis_pipeline_utils.metadata import (
     update_analysis_process,
     get_codeocean_process_metadata,
@@ -84,8 +85,11 @@ def make_cli_model_class(model_cls: Type[T]) -> Type[BaseSettings]:
 def run_analysis_jobs(
     analysis_input_model: Type[GenericModel],
     analysis_output_model: Type[GenericModel],
-    run_function: Callable[[GenericModel, GenericModel], dict[str, Any]],
-    write_quality_control: bool = False,
+    run_function: Callable[
+        [GenericModel, GenericModel],
+        dict[str, Any] | tuple[dict[str, Any], Optional[QualityControl]],
+    ],
+    qc_from_output_params: bool = False,
 ) -> None:
     """
     Prepare and execute analysis jobs
@@ -95,13 +99,23 @@ def run_analysis_jobs(
     analysis_input_model : GenericModel
         The analysis input model class used to validate
          parameters for each job.
-    write_quality_control : bool, optional
+    analysis_output_model : GenericModel
+        The analysis output model class used to validate
+        each job's output parameters.
+    run_function : Callable
+        Runs the analysis for one job. Returns the output parameters,
+        or a tuple of the output parameters and a QualityControl record
+        to write to the analysis metadata record.
+    qc_from_output_params : bool, optional
         Whether to build a quality control record from each job's output
-        parameters and write it to the analysis metadata record,
-        by default False
+        parameters, with one passing metric per parameter, when
+        run_function does not return one. By default False
 
-    Returns
-    -------
+    Raises
+    ------
+    ValueError
+        If run_function returns a quality control record while
+        qc_from_output_params is set
     """
     cli_cls = make_cli_model_class(analysis_input_model)
     cli_args = cli_cls()
@@ -150,12 +164,20 @@ def run_analysis_jobs(
         ):
             logger.warning("Parameter validation changed parameter values.")
 
-        output_params = run_function(analysis_dispatch_inputs, analysis_params)
+        result = run_function(analysis_dispatch_inputs, analysis_params)
+        if isinstance(result, tuple):
+            output_params, quality_control = result
+        else:
+            output_params, quality_control = result, None
         process.end_date_time = datetime.now()
         process.output_parameters = analysis_output_model(**output_params)
 
-        quality_control = None
-        if write_quality_control:
+        if quality_control is not None and qc_from_output_params:
+            raise ValueError(
+                "run_function returned a quality control record, "
+                "so qc_from_output_params must not be set."
+            )
+        if qc_from_output_params:
             input_records = get_metadata_for_records(analysis_dispatch_inputs)
             quality_control = output_parameters_to_quality_control(
                 process.output_parameters, input_records

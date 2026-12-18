@@ -10,6 +10,14 @@ import aind_data_schema.core.processing as ps
 import pytest
 from aind_data_schema.core.metadata import Metadata
 from aind_data_schema.core.processing import Processing
+from aind_data_schema.core.quality_control import (
+    QCMetric,
+    QCStatus,
+    QualityControl,
+    Stage,
+    Status,
+)
+from aind_data_schema_models.modalities import Modality
 
 from analysis_pipeline_utils.result_files import (
     copy_results_to_s3,
@@ -105,6 +113,39 @@ def test_create_results_metadata(mock_process):
 
     # Check that the location is correctly constructed
     assert result.location == f"s3://{s3_bucket}/{expected_prefix}"
+
+    # No quality control unless one is given
+    assert result.quality_control is None
+
+
+def test_create_results_metadata_with_quality_control(mock_process):
+    """Quality control is added to the metadata without changing its id."""
+    processing = ps.Processing.create_with_sequential_process_graph([mock_process])
+    quality_control = QualityControl(
+        metrics=[
+            QCMetric(
+                name="unit_count",
+                modality=Modality.ECEPHYS,
+                stage=Stage.ANALYSIS,
+                value=3,
+                status_history=[
+                    QCStatus(
+                        evaluator="Automated",
+                        status=Status.PASS,
+                        timestamp="2023-10-01T01:00:00Z",
+                    )
+                ],
+            )
+        ],
+        default_grouping=[],
+    )
+
+    result, docdb_id = create_results_metadata(
+        processing, "test-bucket", quality_control=quality_control
+    )
+
+    assert result.quality_control == quality_control
+    assert docdb_id == processing_prefix(mock_process.code)
 
 
 def test_processing_prefix_consistency(mock_process):

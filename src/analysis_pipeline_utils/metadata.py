@@ -12,6 +12,7 @@ from aind_data_access_api.document_db import MetadataDbClient
 from aind_data_access_api.utils import get_record_from_docdb
 from aind_data_schema.components.identifiers import CombinedData, DataAsset
 from aind_data_schema.core.metadata import Metadata
+from aind_data_schema.core.quality_control import QualityControl
 from aind_data_schema_models.modalities import Modality
 from codeocean import CodeOcean
 from codeocean.computation import Computation, PipelineProcess
@@ -671,6 +672,7 @@ def write_results_and_metadata(
     processing: ps.Processing,
     s3_bucket: Optional[str] = None,
     dry_run: bool = False,
+    quality_control: Optional[QualityControl] = None,
 ) -> None:
     """
     Writes output and copies to s3.
@@ -679,11 +681,15 @@ def write_results_and_metadata(
     Args:
         processing: Processing record
         s3_bucket: Bucket to copy results to
+        quality_control: Optional quality control record,
+            written to the metadata record alongside processing
 
     """
     if s3_bucket is None:
         s3_bucket = os.getenv("ANALYSIS_BUCKET")
-    metadata, docdb_id = create_results_metadata(processing, s3_bucket)
+    metadata, docdb_id = create_results_metadata(
+        processing, s3_bucket, quality_control=quality_control
+    )
     with open("/results/metadata.nd.json", "w") as f:
         f.write(metadata.model_dump_json(indent=2))
     if not dry_run:
